@@ -185,7 +185,7 @@ class SpeechService : Service() {
 
             SpeechCommand.Pause  -> { tts.pause();  updateNotification(playing = false) }
             SpeechCommand.Resume -> { tts.resume(); updateNotification(playing = true)  }
-            SpeechCommand.Stop   -> { inFlight = InFlightUtterance.NONE; stopSelf() }
+            SpeechCommand.Stop   -> stopReading()
 
             // No action, or a SPEAK with no speakable text: do not claim
             // foreground for work that will not happen.
@@ -255,7 +255,24 @@ class SpeechService : Service() {
 
     fun pause()  { tts.pause();  updateNotification(playing = false) }
     fun resume() { tts.resume(); updateNotification(playing = true)  }
-    fun stop()   { inFlight = InFlightUtterance.NONE; tts.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    fun stop()   = stopReading()
+
+    /**
+     * Stop the read, whoever asked.
+     *
+     * The notification's Stop action arrives as an intent and the bound screens call
+     * [stop]; both are the same user request, so they must be the same operation.
+     * They were not: the intent path only called `stopSelf()`, leaving the engine
+     * playing and the foreground notification posted until `onDestroy` ran
+     * asynchronously. In that window `isPlaying` was still true, so a bound screen
+     * kept painting "Playing" after the user had pressed Stop.
+     */
+    private fun stopReading() {
+        inFlight = InFlightUtterance.NONE
+        tts.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
 
     val isPlaying get() = tts.isPlaying
     val isPaused  get() = tts.isPaused

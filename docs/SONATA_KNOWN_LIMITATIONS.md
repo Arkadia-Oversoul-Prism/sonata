@@ -255,7 +255,7 @@ record when it binds again. Two limits remain, and neither is hidden:
 Not device-validated: that a real screen paints `Completed` after returning is a
 device observation. What is verified is the adoption rule (10 JVM tests), the record's
 round trip through `Prefs`, and the wiring (3 source guards with two negative
-controls). See `SONATA_IMPLEMENTATION_LEDGER.md` §10.
+controls). See `docs/evidence/s1-tier-truth-001.md` §10.
 
 ### L24 — a failed voice sample still paints the read's line as failed, live **REPAIRED**
 
@@ -304,4 +304,31 @@ observation. `MainActivity` and `FloatingOverlayService` are outside the JVM sco
 source guards), and compilation in the APK/emulator jobs. After a sample the screen
 repaints to the read's own state — typically `Ready` with the position kept, not
 `Paused`; choosing otherwise is a presentation decision this repair does not make.
-See `SONATA_IMPLEMENTATION_LEDGER.md` §13.
+See `docs/evidence/s1-tier-truth-001.md` §13.
+
+### L25 — the two Stop controls are one operation **REPAIRED**
+
+**Added and repaired 2026-11-29 (PR #9, stage S1g).**
+
+The notification's Stop action arrives as an `ACTION_STOP` intent; a bound screen
+calls `SpeechService.stop()`. They are the same user request, but they were not the
+same code:
+
+| path | before |
+|---|---|
+| intent | `SpeechCommand.Stop -> { inFlight = NONE; stopSelf() }` |
+| bound | `stop() { inFlight = NONE; tts.stop(); stopForeground(REMOVE); stopSelf() }` |
+
+The intent path never stopped the engine and never removed the foreground
+notification. It relied on `onDestroy` running asynchronously, and until it did
+`isPlaying` was still true — so a bound screen kept painting *Playing* after the user
+had pressed Stop, and the notification outlived the request that dismissed it.
+
+Both controls now route to one `stopReading()`. The bound path is unchanged in
+behaviour; the intent path gains the two calls it was missing.
+
+**What is still not claimed.** `SpeechService` is outside the JVM scope
+(`ci/scope.py`), so what is verified is the wiring (3 source guards, each with its own
+negative control) and compilation in the APK/emulator jobs. That the notification
+actually disappears on a real device is a device observation. See
+`docs/evidence/s1-tier-truth-001.md` §14.

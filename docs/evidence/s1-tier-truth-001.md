@@ -627,6 +627,125 @@ now states its domain.
 
 ---
 
+### 14. S1 — the two Stop controls are one operation (append-only)
+
+**Date:** 2026-11-29
+**Base:** `d77837f0359daddd0aea76e8e5ac68e744f33a09` (branch `fix/s1-tier-truth-001`, PR #9)
+
+#### 14.1 The defect
+
+Stopping a read has two entry points, and they were not the same code.
+
+```kotlin
+// SpeechService, before this change
+SpeechCommand.Stop -> { inFlight = InFlightUtterance.NONE; stopSelf() }   // the notification's Stop action
+fun stop()         { inFlight = NONE; tts.stop(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+```
+
+The notification's Stop action arrives as an `ACTION_STOP` intent and is resolved to
+`SpeechCommand.Stop`; the bound screens call `stop()`. The intent path never called
+`tts.stop()` and never called `stopForeground(...)`. It relied on `onDestroy` running
+asynchronously, and `onDestroy` is where the engine is finally shut down.
+
+| observation | consequence |
+|---|---|
+| `tts.stop()` never ran | `isPlaying` stayed true until `onDestroy`, so a bound screen's ticker kept painting *Playing* after the user pressed Stop |
+| `stopForeground(REMOVE)` never ran | the foreground notification was only removed when the service was destroyed, not when the request was made |
+
+This is the "one coherent playback-state contract" item of S1: a control whose effect
+depends on which surface it was pressed from is not one contract.
+
+#### 14.2 The change
+
+One `stopReading()` owns the operation; both entry points route to it. The bound path
+is unchanged in behaviour, so this is not a redesign — the intent path gains the two
+calls it was missing.
+
+```kotlin
+private fun stopReading() {
+    inFlight = InFlightUtterance.NONE
+    tts.stop()
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+}
+```
+
+#### 14.3 Verification
+
+The tracked harness ran in this environment. Toolchain provisioned here: Temurin
+`17.0.21.1`, `kotlinc 1.9.22`, and the nine classpath jars — **two of which are not on
+Maven Central** (`androidx.annotation`, `androidx.room:room-common`); fetched from
+Maven Central they arrive as a 554-byte error page, and the harness preflight reports
+`NOT A JAR` rather than a compile failure. That preflight is what makes this run
+trustworthy: a toolchain defect cannot be misread as a code defect.
+
+| Check | Command | Result |
+|---|---|---|
+| Base `d77837f`, clean tree | `./ci/run-ci.sh --check` | `total_tests=498`, job1/job2 exit 0 — reproduces §13 |
+| With this change | `./ci/run-ci.sh --check` | `total_tests=501`, job1/job2 exit 0 — **+3** = the three new nodes |
+| **Negative control (live)** — `SpeechService.kt` restored from `HEAD`, everything else unchanged | `./ci/run-ci.sh --check` | `job 2: exit=1`, `SUMMARY total_tests=318 job1_exit=0 job2_exit=1` |
+| The same control, per node | `narration-core/build.sh` | `There were 3 failures`, `Tests run: 183, Failures: 3` — all three `StopPathWiringTest` nodes |
+| Fix restored, byte-identical (`cmp -s`) | `./ci/run-ci.sh --check` | `total_tests=501`, job1/job2 exit 0 |
+
+The guard carries two **in-suite** negative controls as well as the live one above:
+one reverts both call sites to the pre-repair shapes, the other removes `tts.stop()`
+from the body. A guard that only proved the call sites were routed would pass a future
+edit that routed both controls to a helper that only called `stopSelf()`.
+
+#### 14.4 Documentation reference repair
+
+While editing `SONATA_KNOWN_LIMITATIONS.md` this stage also repaired two stale
+pointers it carried. L7 and L24 both said "See `SONATA_IMPLEMENTATION_LEDGER.md` §10"
+and "§13", but that file's sections stop at §8:
+
+```
+$ grep -oE '^## [0-9]+\.' docs/SONATA_IMPLEMENTATION_LEDGER.md   -> 1. 2. 3. 4. 5. 6. 7. 8.
+$ grep -oE '^### [0-9]+\.' docs/evidence/s1-tier-truth-001.md    -> 9. 10. 11. 12. 13.
+```
+
+A reviewer following either pointer landed on a section that does not exist. Both now
+name the file that actually carries §10 and §13.
+
+#### 14.5 Integration constraint — this branch does not compose with PR #10
+
+Measured, not assumed. All five open Sonata PRs are drafts branched from the same base
+`7c4e6a64e3`; each pair was merged in a detached worktree with `git merge --no-commit --no-ff`:
+
+| pair | result |
+|---|---|
+| **#9 + #10** | **CONFLICT** — `app/src/main/kotlin/com/arkadia/sonata/MainActivity.kt` |
+| #9 + #11, #9 + #12, #9 + #13 | clean (only #13 shares a path: `SONATA_KNOWN_LIMITATIONS.md`) |
+| #10 + #11, #10 + #12, #10 + #13 | clean (#13 shares `SONATA_KNOWN_LIMITATIONS.md`) |
+| #11 + #12, #11 + #13, #12 + #13 | clean |
+
+The conflict is a mechanical union, not a design disagreement, and both halves are
+identifiable:
+
+1. **Field block** (two disjoint declarations at the same anchor): keep both — S1's
+   `readPreparing` / `readCompleted` / `readFailure` / `preparingSince`, and S4's
+   `narrationEngine` / `saveScope` / `libraryStore` / `libraryPlayer` / `libraryScope` /
+   `unplayablePaths`.
+2. **`onResume` ticker line**: keep both — S4's `refreshLibrary()` **and** S1's
+   `if (PlaybackPhasePolicy.keepsTicking(surfacePhase())) startTicker()` (S4's version
+   tests `isPlaying || isPaused`, which is the pre-S1 test that stops the ticker during
+   `PREPARING`).
+
+Neither PR is merged, and this record does not merge them. It states the order
+constraint so a merge is not attempted blind: whichever of #9/#10 lands second needs
+that hand resolution, and taking S4's `onResume` line verbatim would silently revert
+S1's fix.
+
+#### 14.6 Not claimed
+
+- **Not device-validated.** `SpeechService` is outside the JVM scope (`ci/scope.py`), so
+  the wiring is proven by source guards plus compilation in the APK and emulator jobs.
+  That the notification actually disappears on a real device is a device observation.
+- **No change to what is spoken, which tier is used, or the reading position.** This
+  changes when a stop request takes effect, not what a read does.
+- **No change to `MainActivity`.** The integration constraint in §14.5 is a
+  measurement about two open drafts; it is not a merge.
+
+
 ## Appendix — the `ci-evidence.log` this branch generated
 
 `ci-evidence.log` is a fixed path bound to one candidate tree, so each draft
