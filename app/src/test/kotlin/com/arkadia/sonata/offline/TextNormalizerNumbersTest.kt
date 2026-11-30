@@ -66,6 +66,38 @@ class TextNormalizerNumbersTest {
         assertTrue(TextNormalizer.clean("It costs \u00A55.").contains("yen"))
     }
 
+    @Test
+    fun `a currency range is spoken as a range, not as a hyphen`() {
+        // The defect: "$5-$10" reached the engine as "5 dollars-10 dollars", and
+        // the hyphen between the two units is read as nothing or as "dash". A
+        // range is spoken as "to", with the unit once.
+        assertEquals(
+            "It costs 5 to 10 dollars today.",
+            TextNormalizer.clean("It costs \$5-\$10 today.")
+        )
+        assertEquals(
+            "It costs 1250.50 to 2500 dollars.",
+            TextNormalizer.clean("It costs \$1,250.50-\$2,500.")
+        )
+        assertFalse("the hyphen must be gone", TextNormalizer.clean("\$5-\$10").contains("-"))
+    }
+
+    @Test
+    fun `a currency prefix is spoken with its unit, not glued to the number`() {
+        // The defect: "US$5" reached the engine as "US5 dollars"; the prefix glued
+        // to the number is read as the word "us". The prefix belongs to the unit.
+        assertEquals("It costs 5 US dollars.", TextNormalizer.clean("It costs US\$5."))
+        assertEquals("It costs 1250 US dollars.", TextNormalizer.clean("It costs US\$1,250."))
+    }
+
+    @Test
+    fun `a word before a price is not mistaken for a currency prefix`() {
+        // Control: the prefix rule needs an adjacent 1-3 letter capital prefix, so
+        // ordinary prose before a price is left alone and the amount still reads.
+        assertEquals("The price 5 dollars.", TextNormalizer.clean("The price \$5."))
+        assertEquals("A fee of 5 dollars applies.", TextNormalizer.clean("A fee of \$5 applies."))
+    }
+
     // ── Thousands separators ──────────────────────────────────────────────────
 
     @Test

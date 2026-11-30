@@ -272,10 +272,27 @@ object TextNormalizer {
         // a trailing space when punctuation follows, because "5$." must not become
         // "5 dollars ." — a space before the full stop is spoken as a pause.
         for ((symbol, unit) in CURRENCIES) {
-            t = t.replace(Regex(Regex.escape(symbol) + "\\s*(\\d[\\d,]*(?:\\.\\d+)?)")) { m ->
+            val escaped = Regex.escape(symbol)
+            val amount = "(\\d[\\d,]*(?:\\.\\d+)?)"
+            // A range repeats the symbol: "$5-$10" was spoken as "5 dollars-10
+            // dollars", with the hyphen read as nothing or as "dash". A range is
+            // "to", so it is spoken "5 to 10 dollars". Matched first, while both
+            // symbols are still present.
+            t = t.replace(
+                Regex(escaped + "\\s*" + amount + "\\s*-\\s*" + escaped + "\\s*" + amount)
+            ) { m -> "${m.groupValues[1]} to ${m.groupValues[2]} $unit" }
+            // A currency prefix belongs to the unit, not to the number: "US$5"
+            // was spoken as "US5 dollars", and the prefix glued to the number is
+            // read as the word "us". Spoken after the amount with its unit:
+            // "5 US dollars". Requires an adjacent 1-3 letter capital prefix, so
+            // an ordinary word before a price is left alone.
+            t = t.replace(
+                Regex("(?<![A-Za-z])([A-Z]{1,3})" + escaped + "\\s*" + amount)
+            ) { m -> "${m.groupValues[2]} ${m.groupValues[1]} $unit" }
+            t = t.replace(Regex(escaped + "\\s*" + amount)) { m ->
                 "${m.groupValues[1]} $unit"
             }
-            t = t.replace(Regex(Regex.escape(symbol) + "(?=[\\s.,;:!?]|$)")) { " $unit" }
+            t = t.replace(Regex(escaped + "(?=[\\s.,;:!?]|$)")) { " $unit" }
             t = t.replace(symbol, " $unit ")
         }
         t = t.replace("\u00B0", " degrees ")
