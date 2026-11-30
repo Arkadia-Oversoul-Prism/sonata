@@ -380,6 +380,43 @@ object TextNormalizer {
     fun normaliseNumbers(text: String): String {
         var t = text
 
+        // Years: 2026 -> "20 26", which engines read as "twenty twenty six".
+        //
+        // This runs *before* the thousands separators are stripped, and the
+        // order is load-bearing. A year is never written with a thousands
+        // separator, so "2,000" is a quantity and "2000" alone is a year. When
+        // the separators were removed first, that distinction was gone by the
+        // time the rule ran: a price reached it as "2000" and was spoken
+        // "twenty hundred dollars", and "1,950 units" was spoken "19 50 units".
+        //
+        // Bounded to 1900-2099, not 1000-2099. A bare four-digit number in the
+        // wider range is far more often a quantity than a year — "1,250" is a
+        // price, and splitting it produced "12 50", which is not a number at
+        // all. The narrower window still covers every year a reader is likely to
+        // meet, and the cost of the restriction is that a year like 1066 is read
+        // as digits, which is correct rather than wrong.
+        //
+        // Not adjacent to other digits or a decimal point, so "3.2026" and
+        // "12026" are left alone.
+        //
+        // A currency amount is never a year either, and [normaliseSymbols] runs
+        // before this function, so an amount already carries its unit word:
+        // "$2000" has no separator to give it away and would otherwise be
+        // spoken "twenty hundred dollars" too.
+        t = t.replace(
+            Regex(
+                "(?<![\\d.])(19[0-9]{2}|20[0-9]{2})(?![\\d.])" +
+                    "(?!\\s+(?:dollars|euros|pounds|yen)\\b)"
+            )
+        ) { m ->
+            val year = m.value
+            val hi = year.substring(0, 2)
+            val lo = year.substring(2)
+            // A year ending in 00 is said "nineteen hundred", not "nineteen zero
+            // zero", so the trailing pair is only split when it is not "00".
+            if (lo == "00") "$hi hundred" else "$hi $lo"
+        }
+
         // Thousands separators: 1,250,000 -> 1250000. Only between digits, so a
         // genuine comma in a list ("3, 4 and 5") is untouched.
         //
@@ -399,26 +436,6 @@ object TextNormalizer {
         // number-to-words implementation, and the engine reads "21" correctly.
         for ((digits, word) in ORDINALS) {
             t = t.replace(Regex("(?<![\\d.])" + digits + "(?![\\d])"), word)
-        }
-
-        // Years: 2026 -> "20 26", which engines read as "twenty twenty six".
-        //
-        // Bounded to 1900-2099, not 1000-2099. A bare four-digit number in the
-        // wider range is far more often a quantity than a year — "1,250" is a
-        // price, and splitting it produced "12 50", which is not a number at
-        // all. The narrower window still covers every year a reader is likely to
-        // meet, and the cost of the restriction is that a year like 1066 is read
-        // as digits, which is correct rather than wrong.
-        //
-        // Not adjacent to other digits or a decimal point, so "3.2026" and
-        // "12026" are left alone.
-        t = t.replace(Regex("(?<![\\d.])(19[0-9]{2}|20[0-9]{2})(?![\\d.])")) { m ->
-            val year = m.value
-            val hi = year.substring(0, 2)
-            val lo = year.substring(2)
-            // A year ending in 00 is said "nineteen hundred", not "nineteen zero
-            // zero", so the trailing pair is only split when it is not "00".
-            if (lo == "00") "$hi hundred" else "$hi $lo"
         }
 
         return t

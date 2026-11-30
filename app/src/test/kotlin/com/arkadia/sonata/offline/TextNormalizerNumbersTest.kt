@@ -159,6 +159,41 @@ class TextNormalizerNumbersTest {
         assertEquals("12026", TextNormalizer.normaliseNumbers("12026"))
     }
 
+    // ── A quantity is not a year ───────────────────────────────────────────────
+
+    @Test
+    fun `a separator-marked quantity is not read as a year`() {
+        // The defect: the year rule ran *after* the thousands separators were
+        // stripped, so "2,000" reached it as "2000" and was spoken "twenty
+        // hundred". A year is never written with a thousands separator, so the
+        // separator is the signal that this is a quantity.
+        assertEquals("1950 units shipped.", TextNormalizer.normaliseNumbers("1,950 units shipped."))
+        assertEquals("2099 members.", TextNormalizer.normaliseNumbers("2,099 members."))
+    }
+
+    @Test
+    fun `a currency amount is not read as a year`() {
+        // "$2,000" was spoken "twenty hundred dollars": the unit was right and
+        // the number was not. This is the observation the currency work recorded
+        // and left unrepaired.
+        assertEquals("It costs 2000 dollars.", TextNormalizer.clean("It costs \$2,000."))
+        // The same amount written without a separator has no separator to warn
+        // the rule, so the unit word is the signal instead. A currency amount is
+        // never a year.
+        assertEquals("It costs 2000 dollars.", TextNormalizer.clean("It costs \$2000."))
+        assertEquals("1250.50 dollars", TextNormalizer.normaliseNumbers("1,250.50 dollars"))
+    }
+
+    @Test
+    fun `a bare year is still split, with or without a unit nearby`() {
+        // The guard must not swallow a real year: this is the control that keeps
+        // the repair from being "stop splitting years".
+        assertEquals("In 20 26 we shipped.", TextNormalizer.normaliseNumbers("In 2026 we shipped."))
+        assertEquals("20 hundred", TextNormalizer.normaliseNumbers("2000"))
+        assertEquals("19 hundred", TextNormalizer.normaliseNumbers("1900"))
+        assertEquals("19 99", TextNormalizer.normaliseNumbers("1999"))
+    }
+
     // ── The pipeline ──────────────────────────────────────────────────────────
 
     @Test
