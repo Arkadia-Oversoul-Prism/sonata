@@ -88,4 +88,60 @@ class TextNormalizerPunctuationTest {
     fun `asterisk emphasis is removed`() {
         assertEquals("very", TextNormalizer.clean("*very*"))
     }
+
+    // ── A slash between initialisms names one thing ───────────────────────────
+
+    @Test
+    fun `a slash between initialisms is a pause, not a choice`() {
+        assertEquals("TCP IP", TextNormalizer.clean("TCP/IP"))
+    }
+
+    @Test
+    fun `an initialism pair inside a sentence keeps its case`() {
+        assertEquals(
+            "The TCP IP stack carries the packets.",
+            TextNormalizer.clean("The TCP/IP stack carries the packets."),
+        )
+    }
+
+    @Test
+    fun `a shouted line keeps an initialism pair`() {
+        // The whole line is capitals, so the case rule used to treat "TCP/IP" as
+        // one shouted word and flatten both halves to "Tcp or ip".
+        assertEquals("The TCP IP story", TextNormalizer.clean("THE TCP/IP STORY"))
+    }
+
+    @Test
+    fun `a two-letter initialism pair is not a choice`() {
+        assertEquals("AC DC", TextNormalizer.clean("AC/DC"))
+    }
+
+    @Test
+    fun `a slash-joined initialism is not a shouted heading`() {
+        // The same classification "NASA API" already gets: entirely capitals and
+        // all acronyms, so there is nothing to sentence-case.
+        assertFalse(TextNormalizer.isShoutedHeading("TCP/IP"))
+        assertFalse(TextNormalizer.isShoutedHeading("AC/DC"))
+        assertFalse(TextNormalizer.isShoutedHeading("Y/N"))
+        assertTrue("a genuine shouted line is still a heading", TextNormalizer.isShoutedHeading("THE NASA STORY"))
+    }
+
+    // ── Single-letter pairs stay alternatives (controls) ──────────────────────
+
+    @Test
+    fun `a single-letter pair still reads as a choice`() {
+        assertEquals("A or B testing", TextNormalizer.clean("A/B testing"))
+    }
+
+    @Test
+    fun `a single-letter pair keeps its case`() {
+        // "or" is right here; flattening "N" to "n" was not.
+        assertEquals("Y or N", TextNormalizer.clean("Y/N"))
+    }
+
+    @Test
+    fun `a shouted heading is still sentence-cased`() {
+        // Control: the case rule must still fire on a genuine shouted line.
+        assertEquals("The end", TextNormalizer.clean("THE END"))
+    }
 }
