@@ -24,8 +24,39 @@ class TextNormalizerNumbersTest {
         // read as nothing and the listener heard "It costs 1250.50 today" with
         // no unit at all.
         val out = TextNormalizer.clean("It costs \$1,250.50 today.")
-        assertTrue("the unit must be spoken", out.contains("dollars"))
+        assertEquals("It costs 1250.50 dollars today.", out)
         assertFalse("the symbol must be gone", out.contains("\$"))
+    }
+
+    @Test
+    fun `the unit is spoken after the amount, not before it`() {
+        // A symbol is written before its amount and spoken after it. Substituting
+        // the unit in place gave "dollars 1250", which an engine reads as
+        // "dollars one thousand two hundred fifty" — a word order no person says.
+        assertEquals("It costs 1250 dollars.", TextNormalizer.clean("It costs \$1,250."))
+        assertEquals("A fee of 5 dollars applies.", TextNormalizer.clean("A fee of \$5 applies."))
+    }
+
+    @Test
+    fun `every currency speaks its unit after the amount`() {
+        // The rule is one rule, so it holds for all four symbols rather than for
+        // the dollar alone.
+        assertEquals("It costs 1250 euros.", TextNormalizer.clean("It costs \u20AC1,250."))
+        assertEquals("It costs 5 pounds.", TextNormalizer.clean("It costs \u00A35."))
+        assertEquals("It costs 5 yen.", TextNormalizer.clean("It costs \u00A55."))
+    }
+
+    @Test
+    fun `a currency symbol with no amount after it keeps its unit`() {
+        // Control: the reordering must not drop the unit when there is no number
+        // to move it behind. A symbol read as nothing is the original defect.
+        assertEquals("Costs dollars alone.", TextNormalizer.clean("Costs \$ alone."))
+    }
+
+    @Test
+    fun `an amount written after its symbol in a suffix form is not reordered`() {
+        // Control: "5$" already reads in spoken order, so it is left in place.
+        assertEquals("It costs 5 dollars.", TextNormalizer.clean("It costs 5\$."))
     }
 
     @Test

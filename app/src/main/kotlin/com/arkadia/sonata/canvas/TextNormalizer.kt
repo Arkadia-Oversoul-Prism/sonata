@@ -259,15 +259,25 @@ object TextNormalizer {
         t = t.replace(Regex("\\s*/\\s*"), " or ")
         // Currency and units that are read as symbols.
         //
-        // The dollar sign was missing from this list while the euro, pound and
-        // yen were present, so "$1,250" reached the engine as a bare symbol and
-        // was read as nothing at all — the amount simply vanished from the
-        // narration. It is placed before the digit so the number that follows is
-        // still normalised by [normaliseNumbers].
-        t = t.replace("\$", " dollars ")
-        t = t.replace("\u20AC", " euros ")
-        t = t.replace("\u00A3", " pounds ")
-        t = t.replace("\u00A5", " yen ")
+        // A symbol is written before its amount and spoken after it, so the amount
+        // is captured and the unit appended rather than substituted in place.
+        // Substituting in place gave "dollars 1250", which an engine says as
+        // "dollars one thousand two hundred fifty" — the unit before the number,
+        // which no person says. The capture keeps the thousands separators so
+        // [normaliseNumbers] still sees a single number.
+        //
+        // A symbol with no amount after it has no number to move behind, so it
+        // keeps its unit in place and is still spoken: dropping the unit is the
+        // original defect ("$1,250" read as nothing). The unit is inserted without
+        // a trailing space when punctuation follows, because "5$." must not become
+        // "5 dollars ." — a space before the full stop is spoken as a pause.
+        for ((symbol, unit) in CURRENCIES) {
+            t = t.replace(Regex(Regex.escape(symbol) + "\\s*(\\d[\\d,]*(?:\\.\\d+)?)")) { m ->
+                "${m.groupValues[1]} $unit"
+            }
+            t = t.replace(Regex(Regex.escape(symbol) + "(?=[\\s.,;:!?]|$)")) { " $unit" }
+            t = t.replace(symbol, " $unit ")
+        }
         t = t.replace("\u00B0", " degrees ")
         // Arrows and math that would be read as nothing.
         t = t.replace(Regex("[\u2192\u21D2]"), " to ")
@@ -277,6 +287,20 @@ object TextNormalizer {
         t = t.replace(Regex("[_|]"), " ")
         return t
     }
+
+    /**
+     * The currency symbols, and the unit each one is spoken as.
+     *
+     * One list rather than four inline replacements, because the rule is one rule:
+     * every currency is written before its amount and spoken after it. A symbol
+     * added here inherits both halves of that rule.
+     */
+    private val CURRENCIES = listOf(
+        "\u0024" to "dollars",
+        "\u20AC" to "euros",
+        "\u00A3" to "pounds",
+        "\u00A5" to "yen",
+    )
 
     // ── Abbreviations ────────────────────────────────────────────────────────
 
