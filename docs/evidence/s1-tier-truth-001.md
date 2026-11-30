@@ -746,6 +746,79 @@ S1's fix.
   measurement about two open drafts; it is not a merge.
 
 
+### 15. S1h — the `onResume` wiring that the S4 draft also edits is now guarded
+
+§14.5 recorded that resolving the #9 × #10 conflict by taking S4's `onResume` line
+verbatim "would silently revert S1's fix". **Nothing detected that.** `PlaybackPhaseTest`
+covers the policy, and `PlaybackPhaseWiringTest` covered `decide(`, `COMPLETED` and
+`FAILED` — but `onResume` itself was unguarded, and `MainActivity` is `OUT` of the JVM
+scope (`ci/scope.py`) so no compiling test reaches it.
+
+A resolver could therefore satisfy every existing guard and still lose both S1 facts.
+
+#### 15.1 What the guard asserts
+
+`PlaybackPhaseWiringTest` now extracts the **Activity's** `onResume` — anchored on
+`super.onResume()` so it cannot drift onto the bound client's one-line override, which
+is also named `onResume` — and requires two properties:
+
+| property | why it is load-bearing |
+|---|---|
+| the ticker is guarded by `PlaybackPhasePolicy.keepsTicking(` | S4's version tests `isPlaying \|\| isPaused`, the pre-S1 test that stops the ticker during `PREPARING` and hides the phase |
+| `settlePreparation()` is called | a wait that elapsed while the screen was away has no tick to be noticed on; dropping the call leaves "Preparing…" forever |
+
+#### 15.2 Measured
+
+| Check | Command | Result |
+|---|---|---|
+| Baseline reproduced at `2b1c553`, clean tree | `./ci/run-ci.sh --check` | `total_tests=501`, job1/job2 exit 0 — matches §14.3 |
+| With the two guards | `./ci/run-ci.sh --check` | **`total_tests=503`**, job1/job2 exit 0 — **+2** = the two new nodes |
+| **Negative control (live)** — the real `MainActivity.onResume` rewritten to S4's shape | `./ci/run-ci.sh` | `job 2: exit=1`, `Tests run: 185, Failures: 1`, node `the reading screen resumes with the phase policy, not a playing flag` |
+| Fix restored byte-identically (`sha256sum -c` OK, `cmp -s`) | `./ci/run-ci.sh --check` | `total_tests=503`, job1/job2 exit 0 |
+| **In-suite negative control** | `the resume guard detects the pre-S1 onResume that PR 10 also edits` | reverts the real method and asserts both defects, in order |
+
+Toolchain provisioned in the pulse sandbox: Temurin `17.0.21.1` + kotlinc `1.9.24` +
+the nine classpath jars. The tracked harness ran here, not only in Actions.
+
+#### 15.3 The queue composes — measured, with the one hand resolution
+
+Pairwise (`git merge-tree --write-tree --name-only`, exit status read as the verdict —
+a tree is written even on conflict, so the OID alone is not a pass signal):
+
+| pair | result |
+|---|---|
+| **#9 + #10** | **CONFLICT** — `MainActivity.kt` only |
+| the other nine pairs | clean |
+
+Full queue, all five drafts merged in one worktree, with §14.5's union applied to the
+two conflicted hunks (keep both field blocks; in `onResume` keep S4's `refreshLibrary()`
+**and** S1's `if (PlaybackPhasePolicy.keepsTicking(surfacePhase())) startTicker()`, drop
+S4's pre-S1 predicate):
+
+| tree | composition | `./ci/run-ci.sh --check` |
+|---|---|---|
+| `9d07b80` | `2b1c553` + #10, resolution applied | **`total_tests=519`**, job1/job2 exit 0 |
+| `456db5e` | `9d07b80` + #11 + #12 + #13 | **`total_tests=564`**, job1/job2 exit 0 |
+
+`#11`, `#12` and `#13` merged with **zero** conflicted files. The guard passes on the
+correctly resolved tree, so it gates the *wrong* resolution rather than the work itself.
+
+These trees are measurements, not proposals: no composed branch is pushed and this
+record does not merge anything. Re-derive with the commands above.
+
+#### 15.4 Not claimed
+
+- **Not device-validated.** `MainActivity` and `FloatingOverlayService` stay `OUT` of the
+  JVM scope; the wiring is proven by source guards plus compilation in the APK and
+  emulator jobs. That a real device shows `PREPARING` for the whole wait is a device
+  observation and is not made here.
+- **No product change.** This commit adds tests and this record. It changes no source
+  under `app/` or `narration-core/src/main`.
+- **The S4 draft is not merged, rebased or reordered.** §14.5's order constraint stands:
+  whichever of #9/#10 lands second needs the hand resolution, and now a test says so.
+- **Still a draft, not merged, not released, not deployed, not accepted.**
+
+
 ## Appendix — the `ci-evidence.log` this branch generated
 
 `ci-evidence.log` is a fixed path bound to one candidate tree, so each draft
