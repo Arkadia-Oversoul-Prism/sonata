@@ -76,7 +76,13 @@ object TextNormalizer {
         t = t.replace(Regex("^\\s{0,3}\\d+\\.\\s+", RegexOption.MULTILINE), "") // ordered
         t = t.replace(Regex("^\\s{0,3}([-*_])\\s*\\1\\s*\\1\\s*$", RegexOption.MULTILINE), " ") // hr
         t = t.replace(Regex("(\\*\\*|__)(.*?)\\1"), "$2")       // bold
-        t = t.replace(Regex("(\\*|_)(.*?)\\1"), "$2")           // italic
+        t = t.replace(Regex("(\\*)(.*?)\\1"), "$2")             // italic *
+        // Italic with `_` requires a word boundary on both sides, the same rule
+        // CommonMark applies and the one `TextUnderstanding.extractEmphasis`
+        // already enforces (regression R17). Without it "snake_case_var" matched
+        // `_case_` as emphasis, the underscores were consumed, and the words ran
+        // together as "snakecasevar" — one word instead of three.
+        t = t.replace(Regex("(?<!\\w)_([^_]+)_(?!\\w)"), "$1")  // italic _
         t = t.replace(Regex("~~(.*?)~~"), "$1")                 // strikethrough
         return t
     }
@@ -254,8 +260,12 @@ object TextNormalizer {
         t = t.replace(Regex("\\s*&\\s*"), " and ")
         t = t.replace(Regex("\\s*\\+\\s*"), " plus ")
         t = t.replace(Regex("\\s*=\\s*"), " equals ")
-        // Slash between words: "and"; between numbers: "per".
+        // Slash between numbers is "per" ("24/7" -> "24 per 7"); between words it
+        // is "or" ("his/her" -> "his or her").
         t = t.replace(Regex("(?<=\\d)\\s*/\\s*(?=\\d)"), " per ")
+        // A slash already followed by a conjunction must not add a second one:
+        // "and/or" became "and or or", which the engine reads as a doubled word.
+        t = t.replace(Regex("\\s*/\\s*(?=(?:or|and)\\b)", RegexOption.IGNORE_CASE), " ")
         t = t.replace(Regex("\\s*/\\s*"), " or ")
         // Currency and units that are read as symbols.
         //
