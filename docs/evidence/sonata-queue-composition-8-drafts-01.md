@@ -134,3 +134,21 @@ It does **not** establish that the tree compiles or that its tests pass.
 2. With a JDK present, run `./ci/run-ci.sh` on the composed tree (or on the merged default
    branch) to convert this textual result into a test result. That is the missing evidence,
    and it is the reason this record claims composition only.
+
+## Addendum — the APK gate exists and is green at the base, which the composed tree was never put through
+
+This branch adds one document and no source, so the CI result on it is a measurement of the
+**base tree**, not of the composed one. Recorded because it bounds the limitation above.
+
+| Run | Workflow | Conclusion |
+| --- | --- | --- |
+| `46436162331` (push) | Sonata CI | **success** (54 s) |
+| `46436162469` (push) | Build Sonata APK | **success** (4 m 08 s) |
+| `46436197050` (`pull_request`) | Build Sonata APK | **success** (4 m 19 s) |
+
+So a working Android build gate **does** exist and is green at
+`7c4e6a64e39e34685b06e2e1698cf9eb896b9720`. That makes the missing step concrete rather than
+hypothetical: the composed tree has simply never been submitted to that gate. Merging the queue
+in the order above, or pushing the composed tree to a scratch branch, would convert this
+composition record into a build record. Neither was done here — it would have required pushing a
+tree that exists only as a local measurement artefact, and that is the owner's call.
