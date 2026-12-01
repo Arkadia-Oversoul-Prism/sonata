@@ -57,6 +57,53 @@ class TextNormalizerCaseTest {
         assertFalse(TextNormalizer.isShoutedHeading("N-ATLAS"))
     }
 
+    // ── The first-person pronoun ──────────────────────────────────────────────
+
+    @Test
+    fun `a shouted line keeps the first-person pronoun capitalised`() {
+        // "I" is the one English word that is always capitalised. Sentence-casing
+        // a shouted line used to lowercase it: "... and i left".
+        assertEquals("They saw me and I left", TextNormalizer.clean("THEY SAW ME AND I LEFT"))
+    }
+
+    @Test
+    fun `a shouted line keeps a pronoun contraction capitalised`() {
+        assertEquals("She said I'd left", TextNormalizer.clean("SHE SAID I'D LEFT"))
+        assertEquals("We know I'll come", TextNormalizer.clean("WE KNOW I'LL COME"))
+        assertEquals("I'm sure it is", TextNormalizer.clean("I'M SURE IT IS"))
+    }
+
+    @Test
+    fun `a numeral one at the end of a heading keeps its capital`() {
+        // The same rule covers the numeral I in a part or chapter number.
+        assertEquals("Part I", TextNormalizer.clean("PART I"))
+    }
+
+    @Test
+    fun `the pronoun as the first word is unchanged`() {
+        // Control: the first word was already capitalised, so the rule must not
+        // change it. A fix that only re-capitalised the first word would pass the
+        // defect test above and fail here.
+        assertEquals("I am here", TextNormalizer.clean("I AM HERE"))
+    }
+
+    @Test
+    fun `a word that merely starts with I is not the pronoun`() {
+        // Negative control for the pronoun set, and it only bites when the word is
+        // NOT the first: as a first word it would be capitalised anyway, so the
+        // pronoun branch and the ordinary branch would agree. Mid-line, a prefix
+        // match ("starts with I") would wrongly capitalise ITEM and INDEX.
+        assertEquals("The item is here", TextNormalizer.clean("THE ITEM IS HERE"))
+        assertEquals("We read index", TextNormalizer.clean("WE READ INDEX"))
+    }
+
+    @Test
+    fun `a lowercase pronoun in prose is left alone`() {
+        // Control: the rule runs only on a shouted line, so ordinary prose — where
+        // the pronoun is already correct — is untouched.
+        assertEquals("This is what I mean.", TextNormalizer.clean("This is what I mean."))
+    }
+
     // ── Prose is untouched ────────────────────────────────────────────────────
 
     @Test

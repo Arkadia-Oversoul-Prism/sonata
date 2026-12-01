@@ -184,6 +184,12 @@ object TextNormalizer {
             val kept = word.uppercase() in ACRONYMS || initialismRun(word) != null
             when {
                 kept -> out.append(word)
+                // The first-person pronoun keeps its capital wherever it falls
+                // in a sentence, so it takes the first word's treatment rather
+                // than the ordinary word's. This is also the right form for the
+                // numeral I in "PART I".
+                isFirstPersonPronoun(word) ->
+                    out.append(word.lowercase().replaceFirstChar { it.uppercaseChar() })
                 firstWord -> out.append(word.lowercase().replaceFirstChar { it.uppercaseChar() })
                 else -> out.append(word.lowercase())
             }
@@ -232,6 +238,22 @@ object TextNormalizer {
         "OS", "PCM", "PDF", "RAM", "SDK", "STT", "TBD", "TTS", "UK", "URL", "US",
         "WAV",
     )
+
+    /**
+     * Whether [word] is the first-person pronoun or one of its contractions.
+     *
+     * "I" is the one English word that is always capitalised, wherever it falls in
+     * a sentence. Sentence-casing a shouted line used to lowercase it, so "THEY
+     * SAW ME AND I LEFT" was spoken from "... and i left" and "SHE SAID I'D LEFT"
+     * from "... i'd left". The rule only ever runs on a line that is already all
+     * capitals, so the comparison is case-insensitive.
+     *
+     * Kept as an explicit set rather than "a word that starts with I", which would
+     * also catch ITEM, INDEX and ITALY — ordinary words in a shouted line.
+     */
+    private val FIRST_PERSON = setOf("I", "I'M", "I'D", "I'LL", "I'VE")
+
+    private fun isFirstPersonPronoun(word: String): Boolean = word.uppercase() in FIRST_PERSON
 
     // ── Emoji ────────────────────────────────────────────────────────────────
 
