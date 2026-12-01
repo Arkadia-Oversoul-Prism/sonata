@@ -76,7 +76,13 @@ object TextNormalizer {
         t = t.replace(Regex("^\\s{0,3}\\d+\\.\\s+", RegexOption.MULTILINE), "") // ordered
         t = t.replace(Regex("^\\s{0,3}([-*_])\\s*\\1\\s*\\1\\s*$", RegexOption.MULTILINE), " ") // hr
         t = t.replace(Regex("(\\*\\*|__)(.*?)\\1"), "$2")       // bold
-        t = t.replace(Regex("(\\*|_)(.*?)\\1"), "$2")           // italic
+        t = t.replace(Regex("(\\*)(.*?)\\1"), "$2")             // italic *
+        // Italic with `_` requires a word boundary on both sides, the same rule
+        // CommonMark applies and the one `TextUnderstanding.extractEmphasis`
+        // already enforces (regression R17). Without it "snake_case_var" matched
+        // `_case_` as emphasis, the underscores were consumed, and the words ran
+        // together as "snakecasevar" — one word instead of three.
+        t = t.replace(Regex("(?<!\\w)_([^_]+)_(?!\\w)"), "$1")  // italic _
         t = t.replace(Regex("~~(.*?)~~"), "$1")                 // strikethrough
         return t
     }
@@ -151,7 +157,10 @@ object TextNormalizer {
         val words = trimmed.split(Regex("\\s+"))
             .map { it.dropWhile { c -> !c.isLetter() }.dropLastWhile { c -> !c.isLetter() } }
             .filter { it.isNotEmpty() }
-        return words.isNotEmpty() && words.any { it.uppercase() !in ACRONYMS }
+        // A slash-joined initialism ("TCP/IP") is not a shouted word: its parts
+        // are initialisms and the line must keep its case.
+        return words.isNotEmpty() &&
+            words.any { it.uppercase() !in ACRONYMS && initialismRun(it) == null }
     }
 
     /** Lowercase [line], capitalise its first word, and keep known acronyms. */
@@ -167,9 +176,12 @@ object TextNormalizer {
                 continue
             }
             val start = i
-            while (i < line.length && (line[i].isLetter() || line[i].isDigit() || line[i] == '-' || line[i] == '\'')) i++
+            // The slash is part of the word so a slash-joined initialism
+            // ("TCP/IP") is judged as a whole and keeps its case.
+            while (i < line.length && (line[i].isLetter() || line[i].isDigit() ||
+                    line[i] == '-' || line[i] == '\'' || line[i] == '/')) i++
             val word = line.substring(start, i)
-            val kept = word.uppercase() in ACRONYMS
+            val kept = word.uppercase() in ACRONYMS || initialismRun(word) != null
             when {
                 kept -> out.append(word)
                 firstWord -> out.append(word.lowercase().replaceFirstChar { it.uppercaseChar() })
@@ -179,6 +191,34 @@ object TextNormalizer {
         }
         return out.toString()
     }
+
+    /**
+     * The parts of a slash-joined initialism run, or null when [word] is not one.
+     *
+     * "TCP/IP" -> ["TCP", "IP"]. A run is one to five upper-case letters or digits
+     * per part, with at least one letter per part, so a ratio ("24/7") is not a run.
+     * Unlike [ACRONYMS] this is structural, not a vocabulary: it never *changes*
+     * case, it only prevents an initialism from being flattened to lower case.
+     */
+    private fun initialismRun(word: String): List<String>? {
+        val parts = word.split('/')
+        if (parts.size < 2) return null
+        val isRun = parts.all { part ->
+            part.length in 1..5 &&
+                part.all { it.isUpperCase() || it.isDigit() } &&
+                part.any { it.isLetter() }
+        }
+        return if (isRun) parts else null
+    }
+
+    /**
+     * Whether a slash-joined run names one thing rather than two alternatives.
+     *
+     * "TCP/IP" is one name and is spoken "TCP IP". "A/B" and "Y/N" are choices and
+     * keep the "or" the generic slash rule inserts, so they are not compounds.
+     */
+    private fun isInitialismCompound(word: String): Boolean =
+        initialismRun(word)?.all { it.length >= 2 } == true
 
     /**
      * The acronyms a rewrite must not flatten.
@@ -254,8 +294,19 @@ object TextNormalizer {
         t = t.replace(Regex("\\s*&\\s*"), " and ")
         t = t.replace(Regex("\\s*\\+\\s*"), " plus ")
         t = t.replace(Regex("\\s*=\\s*"), " equals ")
-        // Slash between words: "and"; between numbers: "per".
+        // Slash between numbers is "per" ("24/7" -> "24 per 7"); between words it
+        // is "or" ("his/her" -> "his or her").
         t = t.replace(Regex("(?<=\\d)\\s*/\\s*(?=\\d)"), " per ")
+        // A slash already followed by a conjunction must not add a second one:
+        // "and/or" became "and or or", which the engine reads as a doubled word.
+        t = t.replace(Regex("\\s*/\\s*(?=(?:or|and)\\b)", RegexOption.IGNORE_CASE), " ")
+        // Two initialisms joined by a slash name one thing, so the slash is a pause
+        // and not the word "or": "TCP/IP" is "TCP IP", not "TCP or IP". Single
+        // letters ("A/B", "Y/N") stay alternatives and fall through to the rule
+        // below, which speaks them "or".
+        t = t.replace(Regex("\\b[A-Z]{1,5}(?:/[A-Z]{1,5})+\\b")) { m ->
+            if (isInitialismCompound(m.value)) m.value.replace("/", " ") else m.value
+        }
         t = t.replace(Regex("\\s*/\\s*"), " or ")
         // Currency and units that are read as symbols.
         //
