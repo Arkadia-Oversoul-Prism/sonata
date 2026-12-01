@@ -71,7 +71,17 @@ object WavReader {
             }
 
             // Chunks are word-aligned: an odd size is followed by one pad byte.
-            pos = body + size + (size and 1)
+            //
+            // The declared size is read straight out of the file, so it can point
+            // past the end or, added to the body offset, wrap past Int.MAX_VALUE
+            // and resume the walk at a negative offset. Both are corrupt files,
+            // and the contract is to return null rather than throw, so the walk
+            // stops at the first chunk it cannot step over. A chunk whose size
+            // overflows is not resynchronised onto: there is no way to know where
+            // it ended.
+            val next = body.toLong() + size + (size and 1)
+            if (next > wav.size) break
+            pos = next.toInt()
         }
 
         if (dataOffset < 0 || sampleRate <= 0 || channels <= 0 || bits <= 0) return null
@@ -85,7 +95,7 @@ object WavReader {
     }
 
     private fun ascii(b: ByteArray, at: Int, len: Int): String {
-        if (at + len > b.size) return ""
+        if (at < 0 || at + len > b.size) return ""
         val sb = StringBuilder(len)
         for (i in 0 until len) sb.append((b[at + i].toInt() and 0xFF).toChar())
         return sb.toString()
