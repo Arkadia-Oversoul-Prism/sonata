@@ -354,6 +354,23 @@ object TextNormalizer {
     // ── Abbreviations ────────────────────────────────────────────────────────
 
     /**
+     * `St.` is a street suffix or a saint's title, and the two are spoken
+     * differently. A following capitalised word names a saint (`St. Louis`);
+     * anything else — end of text, punctuation, a lower-case word — makes it a
+     * street (`Main St.`, `Main St. and Oak Ave.`).
+     *
+     * It cannot live in [ABBREVIATIONS]: that table maps one spelling to one
+     * expansion, and this abbreviation has two expansions selected by context.
+     */
+    private val SAINT_OR_STREET = Regex("(?i)\\bst\\.")
+
+    private fun expandSaintOrStreet(text: String): String =
+        SAINT_OR_STREET.replace(text) { match ->
+            val following = text.substring(match.range.last + 1).trimStart().firstOrNull()
+            if (following != null && following.isUpperCase()) "Saint" else "Street"
+        }
+
+    /**
      * Expand the abbreviations a TTS engine reads letter-by-letter.
      *
      * "e.g." is read "e g", "Dr." is read "doctor" only by some engines, and "etc."
@@ -362,7 +379,7 @@ object TextNormalizer {
      * guesses, and a wrong guess is worse than the abbreviation.
      */
     fun expandAbbreviations(text: String): String {
-        var t = text
+        var t = expandSaintOrStreet(text)
         for ((from, to) in ABBREVIATIONS) {
             // A leading word boundary only. A trailing `\b` would never match after
             // a final period, because a period and a space are both non-word
@@ -383,7 +400,6 @@ object TextNormalizer {
         "Ms." to "Miss",
         "Dr." to "Doctor",
         "Prof." to "Professor",
-        "St." to "Saint",
         "approx." to "approximately",
         "dept." to "department",
         "govt." to "government",
