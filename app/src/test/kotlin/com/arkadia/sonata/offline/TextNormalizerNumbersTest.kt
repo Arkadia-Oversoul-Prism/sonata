@@ -143,9 +143,24 @@ class TextNormalizerNumbersTest {
     }
 
     @Test
-    fun `a year ending in double zero is said as hundred`() {
+    fun `a year ending in double zero is said the way a person says it`() {
+        // "nineteen hundred" is how 1900 is said. 2000 is not "twenty hundred" --
+        // that is not English -- it is "two thousand". The earlier form of this
+        // assertion pinned "20 hundred", which froze the defect instead of
+        // describing correct speech, so it was corrected rather than extended.
         assertEquals("19 hundred", TextNormalizer.normaliseNumbers("1900"))
-        assertEquals("20 hundred", TextNormalizer.normaliseNumbers("2000"))
+        assertEquals("two thousand", TextNormalizer.normaliseNumbers("2000"))
+    }
+
+    @Test
+    fun `a bare quantity ending in double zero is spoken as thousands`() {
+        // The observation #16 recorded and left unrepaired: "2000 people" was
+        // spoken "twenty hundred people". It is decidable without any context,
+        // because "twenty hundred" is not how 2000 is said as a year either.
+        assertEquals("two thousand people", TextNormalizer.normaliseNumbers("2000 people"))
+        assertEquals("In two thousand we shipped.", TextNormalizer.clean("In 2000 we shipped."))
+        // The 19xx hundred form is unaffected.
+        assertEquals("19 hundred people", TextNormalizer.normaliseNumbers("1900 people"))
     }
 
     @Test
@@ -189,7 +204,7 @@ class TextNormalizerNumbersTest {
         // The guard must not swallow a real year: this is the control that keeps
         // the repair from being "stop splitting years".
         assertEquals("In 20 26 we shipped.", TextNormalizer.normaliseNumbers("In 2026 we shipped."))
-        assertEquals("20 hundred", TextNormalizer.normaliseNumbers("2000"))
+        assertEquals("two thousand", TextNormalizer.normaliseNumbers("2000"))
         assertEquals("19 hundred", TextNormalizer.normaliseNumbers("1900"))
         assertEquals("19 99", TextNormalizer.normaliseNumbers("1999"))
     }

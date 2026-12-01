@@ -414,7 +414,18 @@ object TextNormalizer {
             val lo = year.substring(2)
             // A year ending in 00 is said "nineteen hundred", not "nineteen zero
             // zero", so the trailing pair is only split when it is not "00".
-            if (lo == "00") "$hi hundred" else "$hi $lo"
+            //
+            // The hundred form is only how 19xx is said. Nobody says "twenty
+            // hundred" for 2000 -- it is "two thousand" -- and because the rule
+            // is bounded to 1900-2099 those are the only two double-zero years
+            // it can meet. A bare quantity written 2000 ("2000 people") takes
+            // this same branch and is also "two thousand", so the 2000 case
+            // needs no surrounding-word context to decide.
+            if (lo == "00") {
+                if (hi == "20") "two thousand" else "$hi hundred"
+            } else {
+                "$hi $lo"
+            }
         }
 
         // Thousands separators: 1,250,000 -> 1250000. Only between digits, so a
