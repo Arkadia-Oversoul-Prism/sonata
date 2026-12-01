@@ -158,3 +158,24 @@ it is the reason this record exists.
    composition rather than reusing `597`.
 
 Still not claimed: no merge, no deployment, no release, no acceptance.
+
+## 8. CI on this record's own head — one red check, and why it is not this change
+
+This branch's head `eb18f3a1bbdefae7564a9495a9b5bd1ba358a8c2` has **two** `Build Sonata APK`
+runs, because `build-apk.yml` triggers on both `push` and `pull_request`:
+
+| Run | Event | Result |
+|---|---|---|
+| 46606098956 | `pull_request` | **success** |
+| 46606090749 | `push` | failure — `Run unit tests` |
+| 46606090765 | `push` (`Sonata CI`) | success |
+
+The `push` failure is **not attributable to this change**. It is
+`java.io.IOException` raised inside Robolectric's `MavenArtifactFetcher`
+(`HttpURLConnection`), on `FloatingOverlayServiceTest` — the runner could not fetch an Android
+artifact. The identical commit passed the same job under `pull_request` minutes apart, and this
+branch adds only two Markdown files. The same shape was already recorded on PR #10
+(`Build Release APK (first, push)` = failure, "not attributable").
+
+Read the `pull_request` run as this head's build evidence. A green badge without the run identity
+is not evidence, in either direction.
