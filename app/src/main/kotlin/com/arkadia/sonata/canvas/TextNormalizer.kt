@@ -310,15 +310,42 @@ object TextNormalizer {
         t = t.replace(Regex("\\s*/\\s*"), " or ")
         // Currency and units that are read as symbols.
         //
-        // The dollar sign was missing from this list while the euro, pound and
-        // yen were present, so "$1,250" reached the engine as a bare symbol and
-        // was read as nothing at all — the amount simply vanished from the
-        // narration. It is placed before the digit so the number that follows is
-        // still normalised by [normaliseNumbers].
-        t = t.replace("\$", " dollars ")
-        t = t.replace("\u20AC", " euros ")
-        t = t.replace("\u00A3", " pounds ")
-        t = t.replace("\u00A5", " yen ")
+        // A symbol is written before its amount and spoken after it, so the amount
+        // is captured and the unit appended rather than substituted in place.
+        // Substituting in place gave "dollars 1250", which an engine says as
+        // "dollars one thousand two hundred fifty" — the unit before the number,
+        // which no person says. The capture keeps the thousands separators so
+        // [normaliseNumbers] still sees a single number.
+        //
+        // A symbol with no amount after it has no number to move behind, so it
+        // keeps its unit in place and is still spoken: dropping the unit is the
+        // original defect ("$1,250" read as nothing). The unit is inserted without
+        // a trailing space when punctuation follows, because "5$." must not become
+        // "5 dollars ." — a space before the full stop is spoken as a pause.
+        for ((symbol, unit) in CURRENCIES) {
+            val escaped = Regex.escape(symbol)
+            val amount = "(\\d[\\d,]*(?:\\.\\d+)?)"
+            // A range repeats the symbol: "$5-$10" was spoken as "5 dollars-10
+            // dollars", with the hyphen read as nothing or as "dash". A range is
+            // "to", so it is spoken "5 to 10 dollars". Matched first, while both
+            // symbols are still present.
+            t = t.replace(
+                Regex(escaped + "\\s*" + amount + "\\s*-\\s*" + escaped + "\\s*" + amount)
+            ) { m -> "${m.groupValues[1]} to ${m.groupValues[2]} $unit" }
+            // A currency prefix belongs to the unit, not to the number: "US$5"
+            // was spoken as "US5 dollars", and the prefix glued to the number is
+            // read as the word "us". Spoken after the amount with its unit:
+            // "5 US dollars". Requires an adjacent 1-3 letter capital prefix, so
+            // an ordinary word before a price is left alone.
+            t = t.replace(
+                Regex("(?<![A-Za-z])([A-Z]{1,3})" + escaped + "\\s*" + amount)
+            ) { m -> "${m.groupValues[2]} ${m.groupValues[1]} $unit" }
+            t = t.replace(Regex(escaped + "\\s*" + amount)) { m ->
+                "${m.groupValues[1]} $unit"
+            }
+            t = t.replace(Regex(escaped + "(?=[\\s.,;:!?]|$)")) { " $unit" }
+            t = t.replace(symbol, " $unit ")
+        }
         t = t.replace("\u00B0", " degrees ")
         // Arrows and math that would be read as nothing.
         t = t.replace(Regex("[\u2192\u21D2]"), " to ")
@@ -328,6 +355,20 @@ object TextNormalizer {
         t = t.replace(Regex("[_|]"), " ")
         return t
     }
+
+    /**
+     * The currency symbols, and the unit each one is spoken as.
+     *
+     * One list rather than four inline replacements, because the rule is one rule:
+     * every currency is written before its amount and spoken after it. A symbol
+     * added here inherits both halves of that rule.
+     */
+    private val CURRENCIES = listOf(
+        "\u0024" to "dollars",
+        "\u20AC" to "euros",
+        "\u00A3" to "pounds",
+        "\u00A5" to "yen",
+    )
 
     // ── Abbreviations ────────────────────────────────────────────────────────
 
@@ -390,6 +431,54 @@ object TextNormalizer {
     fun normaliseNumbers(text: String): String {
         var t = text
 
+        // Years: 2026 -> "20 26", which engines read as "twenty twenty six".
+        //
+        // This runs *before* the thousands separators are stripped, and the
+        // order is load-bearing. A year is never written with a thousands
+        // separator, so "2,000" is a quantity and "2000" alone is a year. When
+        // the separators were removed first, that distinction was gone by the
+        // time the rule ran: a price reached it as "2000" and was spoken
+        // "twenty hundred dollars", and "1,950 units" was spoken "19 50 units".
+        //
+        // Bounded to 1900-2099, not 1000-2099. A bare four-digit number in the
+        // wider range is far more often a quantity than a year — "1,250" is a
+        // price, and splitting it produced "12 50", which is not a number at
+        // all. The narrower window still covers every year a reader is likely to
+        // meet, and the cost of the restriction is that a year like 1066 is read
+        // as digits, which is correct rather than wrong.
+        //
+        // Not adjacent to other digits or a decimal point, so "3.2026" and
+        // "12026" are left alone.
+        //
+        // A currency amount is never a year either, and [normaliseSymbols] runs
+        // before this function, so an amount already carries its unit word:
+        // "$2000" has no separator to give it away and would otherwise be
+        // spoken "twenty hundred dollars" too.
+        t = t.replace(
+            Regex(
+                "(?<![\\d.])(19[0-9]{2}|20[0-9]{2})(?![\\d.])" +
+                    "(?!\\s+(?:dollars|euros|pounds|yen)\\b)"
+            )
+        ) { m ->
+            val year = m.value
+            val hi = year.substring(0, 2)
+            val lo = year.substring(2)
+            // A year ending in 00 is said "nineteen hundred", not "nineteen zero
+            // zero", so the trailing pair is only split when it is not "00".
+            //
+            // The hundred form is only how 19xx is said. Nobody says "twenty
+            // hundred" for 2000 -- it is "two thousand" -- and because the rule
+            // is bounded to 1900-2099 those are the only two double-zero years
+            // it can meet. A bare quantity written 2000 ("2000 people") takes
+            // this same branch and is also "two thousand", so the 2000 case
+            // needs no surrounding-word context to decide.
+            if (lo == "00") {
+                if (hi == "20") "two thousand" else "$hi hundred"
+            } else {
+                "$hi $lo"
+            }
+        }
+
         // Thousands separators: 1,250,000 -> 1250000. Only between digits, so a
         // genuine comma in a list ("3, 4 and 5") is untouched.
         //
@@ -409,26 +498,6 @@ object TextNormalizer {
         // number-to-words implementation, and the engine reads "21" correctly.
         for ((digits, word) in ORDINALS) {
             t = t.replace(Regex("(?<![\\d.])" + digits + "(?![\\d])"), word)
-        }
-
-        // Years: 2026 -> "20 26", which engines read as "twenty twenty six".
-        //
-        // Bounded to 1900-2099, not 1000-2099. A bare four-digit number in the
-        // wider range is far more often a quantity than a year — "1,250" is a
-        // price, and splitting it produced "12 50", which is not a number at
-        // all. The narrower window still covers every year a reader is likely to
-        // meet, and the cost of the restriction is that a year like 1066 is read
-        // as digits, which is correct rather than wrong.
-        //
-        // Not adjacent to other digits or a decimal point, so "3.2026" and
-        // "12026" are left alone.
-        t = t.replace(Regex("(?<![\\d.])(19[0-9]{2}|20[0-9]{2})(?![\\d.])")) { m ->
-            val year = m.value
-            val hi = year.substring(0, 2)
-            val lo = year.substring(2)
-            // A year ending in 00 is said "nineteen hundred", not "nineteen zero
-            // zero", so the trailing pair is only split when it is not "00".
-            if (lo == "00") "$hi hundred" else "$hi $lo"
         }
 
         return t
