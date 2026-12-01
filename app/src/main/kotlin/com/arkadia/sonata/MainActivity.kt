@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
      */
     private var preparingSince = 0L
 
+    /**
      * The offline engine, built on the first save and released with the screen.
      *
      * Before this field, [EngineFactory] was constructible but nothing in the app
