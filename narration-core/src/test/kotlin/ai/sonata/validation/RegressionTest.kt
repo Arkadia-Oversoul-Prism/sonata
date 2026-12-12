@@ -436,6 +436,51 @@ class RegressionTest {
         )
     }
 
+    // ---- R16: a merge kept the screen's calls and dropped the state they use ----
+    //
+    // The S4/S4b fields were declared on the feature branch, but the merge that
+    // brought main into it resolved the field block to main's side and kept the
+    // bodies that use them. MainActivity called saveNarration's engine, scopes and
+    // player while declaring none of them, so the Android compile failed with
+    // "Unresolved reference". R14/R15 passed on that tree because they assert the
+    // calls ("libraryPlayer.play(") — a reference is not a definition. This guard
+    // pins the definitions, so the same merge cannot drop them again silently.
+
+    @Test
+    fun `R16 the screen declares the save and library state it uses`() {
+        val activity = locateSource(MAIN_ACTIVITY_CANDIDATES)
+        assertNotNull(
+            "MainActivity.kt must be readable from the test working directory; " +
+                "searched: ${MAIN_ACTIVITY_CANDIDATES.joinToString()}",
+            activity
+        )
+        val source = activity!!.readText()
+        val declarations = listOf(
+            "private var narrationEngine: EngineFactory.Wired?",
+            "private val saveScope",
+            "private var savingNarration",
+            "private var libraryStore: SonataStore?",
+            "private val libraryScope",
+            "private val libraryPlayer = AndroidAudioPlayer()",
+            "private val unplayablePaths",
+        )
+        for (declaration in declarations) {
+            assertTrue(
+                "MainActivity must declare `$declaration` — a call site is not a definition",
+                source.contains(declaration)
+            )
+        }
+
+        // Anchored to the lifecycle override: the service client also has an
+        // `onResume`, and it is not the screen returning.
+        val onResume = source.substringAfter("override fun onResume() {\n        super.onResume()")
+            .substringBefore("\n    override fun")
+        assertTrue(
+            "returning to the screen must re-read the library it writes to",
+            onResume.contains("refreshLibrary()")
+        )
+    }
+
     // ---- R14: thermal governor oscillated ----
     //
     // Without hysteresis and dwell, a borderline temperature caused pause/resume
