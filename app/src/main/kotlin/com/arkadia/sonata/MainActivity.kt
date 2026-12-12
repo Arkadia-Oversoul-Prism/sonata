@@ -90,6 +90,38 @@ class MainActivity : AppCompatActivity() {
      */
     private var preparingSince = 0L
 
+    /**
+     * The offline engine, built on the first save and released with the screen.
+     *
+     * Before this field, [EngineFactory] was constructible but nothing in the app
+     * called it, so no user action could produce a stored narration. It is built
+     * lazily so that opening the app costs nothing until the user asks for a file.
+     */
+    private var narrationEngine: EngineFactory.Wired? = null
+
+    /** Runs the save off the main thread; cancelled when the screen goes away. */
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var savingNarration = false
+
+    /** The library's read path. Built on first use, never per row. */
+    private var libraryStore: SonataStore? = null
+
+    /** Plays a saved narration. Separate from the streaming read's own player. */
+    private val libraryPlayer = AndroidAudioPlayer()
+
+    /** Runs the library read off the main thread; cancelled with the screen. */
+    private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /**
+     * Files that exist but would not decode, for this session only.
+     *
+     * A file that failed once will fail again, so the row stops offering it instead
+     * of letting the user tap into the same error. Not persisted: a new session gets
+     * a fresh attempt, because the cause may have been transient (a codec busy with
+     * another app, storage briefly unmounted).
+     */
+    private val unplayablePaths = mutableSetOf<String>()
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             speechService = (binder as SpeechService.LocalBinder).getService()
@@ -649,6 +681,9 @@ class MainActivity : AppCompatActivity() {
         // on, so it is settled here before the first paint.
         settlePreparation()
         render()
+        // A narration saved while the screen was away (or by another path) must be
+        // visible when the user comes back, not only after the next save.
+        refreshLibrary()
         if (PlaybackPhasePolicy.keepsTicking(surfacePhase())) startTicker()
     }
 
